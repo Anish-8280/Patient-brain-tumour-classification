@@ -1,0 +1,58 @@
+{
+  "QUICK": false,
+  "RUN_CNN": true,
+  "RUN_LOPO": true,
+  "USE_DRIVE": true,
+  "KAGGLE_INPUT": "/kaggle/input",
+  "ON_KAGGLE": true,
+  "IN_COLAB": true,
+  "_HERE": "/kaggle/working",
+  "DATA_DIR": "/kaggle/working/figshare_brain_tumor",
+  "OUT_DIR": "/kaggle/working/results",
+  "SEED": 42,
+  "IMG_SIZE": 128,
+  "N_FOLDS": 5,
+  "N_REPEATS": 3,
+  "INNER_FOLDS": 3,
+  "ALPHA_SWEEP": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    32
+  ],
+  "ALPHA_GRID": [
+    1,
+    4,
+    16
+  ],
+  "K_GRID": [
+    200,
+    400,
+    800
+  ],
+  "C_GRID": [
+    0.3,
+    1,
+    3
+  ],
+  "LOPO_ALPHA_GRID": [
+    1,
+    8
+  ],
+  "LOPO_K_GRID": [
+    400
+  ],
+  "N_BOOT": 1000,
+  "CNN_EPOCHS": 8,
+  "CNN_FOLDS": 5,
+  "CNN_SIZE": 224,
+  "CLASSES": [
+    "Meningioma",
+    "Glioma",
+    "Pituitary"
+  ],
+  "N_JOBS": -1,
+  "CACHE": "/kaggle/working/results/cache"
+}
