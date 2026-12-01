@@ -52,6 +52,11 @@ RUN_LOPO = True          # full leave-one-patient-out (E7)
 USE_DRIVE = True
 
 import os, sys
+for _s in (sys.stdout, sys.stderr):                       # Windows consoles/pipes: print ±, Δ, α safely
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
 KAGGLE_INPUT = os.environ.get("PDFS_KAGGLE_INPUT", "/kaggle/input")
 ON_KAGGLE = os.path.isdir(KAGGLE_INPUT) and "PDFS_DATA_DIR" not in os.environ
 try:
@@ -63,9 +68,17 @@ try:
     _HERE = os.path.dirname(os.path.abspath(__file__))     # running as main.py
 except NameError:
     _HERE = os.getcwd()                                      # running as a notebook
+# The dataset ships with the repository in dataset/. When it is next to this file (local run, or
+# Colab/Kaggle after `git clone`), it is used directly: no download and no Google Drive needed.
+BUNDLED_DATA = os.path.join(_HERE, "dataset")
+HAS_BUNDLED_DATA = os.path.isdir(os.path.join(BUNDLED_DATA, "data"))
 if "PDFS_DATA_DIR" in os.environ:
     DATA_DIR = os.environ["PDFS_DATA_DIR"]
     OUT_DIR = os.environ.get("PDFS_OUT_DIR", os.path.join(_HERE, "results"))
+elif HAS_BUNDLED_DATA:
+    print("Using the dataset bundled with the repository")
+    DATA_DIR = BUNDLED_DATA
+    OUT_DIR = "/kaggle/working/results" if ON_KAGGLE else os.path.join(_HERE, "results")
 elif ON_KAGGLE:
     # Kaggle: attach the dataset with "+ Add Input" (it appears under /kaggle/input, read-only);
     # it is copied to the writable working folder and unzipped there. Results: /kaggle/working/results
@@ -79,8 +92,8 @@ elif IN_COLAB and USE_DRIVE:
     OUT_DIR = "/content/drive/MyDrive/figshare_results"
 elif IN_COLAB:
     DATA_DIR, OUT_DIR = "/content/figshare_brain_tumor", "/content/results"
-else:                                                        # local run (main.py / Main.m)
-    DATA_DIR, OUT_DIR = os.path.join(_HERE, "data"), os.path.join(_HERE, "results")
+else:                                                        # local run without dataset/: downloads into it
+    DATA_DIR, OUT_DIR = BUNDLED_DATA, os.path.join(_HERE, "results")
 print("Data folder:   ", DATA_DIR)
 print("Results folder:", OUT_DIR)
 SEED = 42
@@ -137,8 +150,11 @@ from sklearn.svm import SVC
 warnings.filterwarnings("ignore")
 plt.rcParams.update({"figure.dpi": 110, "font.size": 9, "axes.spines.top": False, "axes.spines.right": False})
 rng_global = np.random.default_rng(SEED)
-N_JOBS = -1
-print("CPU cores:", os.cpu_count())
+# Parallel workers. Each worker holds its own copy of the feature matrix, so using every core can run
+# out of RAM on a 16 GB laptop (workers get killed). Capped at 6; override with PDFS_N_JOBS. Results
+# do not depend on this number, only the run time does.
+N_JOBS = int(os.environ.get("PDFS_N_JOBS", min(os.cpu_count() or 1, 6)))
+print("CPU cores:", os.cpu_count(), "| parallel workers:", N_JOBS)
 
 # ---- resume support: every finished experiment is saved; a re-run after a crash skips it ----
 import gc, pickle
@@ -339,7 +355,8 @@ summary = {
     "patients_with_more_than_one_label": int(mixed), "exact_duplicates_removed": int(len(dup)),
 }
 print(json.dumps(summary, indent=2))
-json.dump(summary, open(f"{OUT_DIR}/dataset_summary.json", "w"), indent=2)
+with open(f"{OUT_DIR}/dataset_summary.json", "w", encoding="utf-8") as fh:
+    json.dump(summary, fh, indent=2)
 
 fig, ax = plt.subplots(1, 4, figsize=(11, 2.8), gridspec_kw={"width_ratios": [2, 1, 1, 1]})
 ax[0].hist(spp, bins=30, color="#4c72b0"); ax[0].set_xlabel("Slices per patient"); ax[0].set_ylabel("Patients")
@@ -632,7 +649,7 @@ def plot_cm(cm, title, path):
 
 def save(df, name):
     df.to_csv(f"{OUT_DIR}/{name}.csv", index=False)
-    with open(f"{OUT_DIR}/{name}.md", "w") as fh:
+    with open(f"{OUT_DIR}/{name}.md", "w", encoding="utf-8") as fh:
         fh.write("| " + " | ".join(df.columns) + " |\n|" + "---|" * len(df.columns) + "\n")
         for row in df.itertuples(index=False):
             fh.write("| " + " | ".join(str(v) for v in row) + " |\n")
@@ -977,7 +994,7 @@ ax.set_yticks(yy, [s["name"] for s in ss], fontsize=7); ax.set_xlabel("Macro-F1 
 ax.set_xlim(max(0, min(s["f1"] for s in ss) - 10), 100); plt.tight_layout()
 plt.savefig(f"{OUT_DIR}/figures/macro_f1_all.png"); plt.show()
 
-with open(f"{OUT_DIR}/settings.json", "w") as fh:
+with open(f"{OUT_DIR}/settings.json", "w", encoding="utf-8") as fh:
     json.dump({k: v for k, v in globals().items() if k.isupper() and isinstance(v, (int, float, str, bool, list))
                and all(isinstance(i, (int, float, str)) for i in (v if isinstance(v, list) else []))}, fh, indent=2)
 print("All tables and figures saved to", OUT_DIR)

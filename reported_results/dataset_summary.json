@@ -1,0 +1,21 @@
+{
+  "slices": 3064,
+  "patients": 233,
+  "slices_per_class": {
+    "Meningioma": 708,
+    "Glioma": 1426,
+    "Pituitary": 930
+  },
+  "patients_per_class": {
+    "Meningioma": 82,
+    "Glioma": 89,
+    "Pituitary": 62
+  },
+  "slices_per_patient_min_median_max": [
+    1,
+    13.0,
+    38
+  ],
+  "patients_with_more_than_one_label": 0,
+  "exact_duplicates_removed": 0
+}
