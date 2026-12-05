@@ -15,6 +15,7 @@
 # | **N2** | Patient-balanced SVM weighting | Weight each slice by 1 / (slices of its patient), so every patient counts equally. |
 # | **N3** | Margin-weighted slice-to-patient fusion | Combine an unseen patient's slice scores, weighted by SVM confidence; compared with majority voting. |
 # | N4 | Analysis | Patient-grouped vs ordinary inner CV for hyper-parameter tuning. |
+# | E10 | Feedback study | Every feature set × classifier on the same folds: the best combination (Friedman test, Holm-corrected corrected t-tests) and the model with the least computational cost that is not significantly worse. |
 #
 # **Dataset.** Figshare brain tumour dataset (Cheng et al., 2015/2017): 3,064 T1-weighted
 # contrast-enhanced slices, 233 patients, 3 classes (meningioma 708, glioma 1,426, pituitary 930).
@@ -24,18 +25,12 @@
 # bootstrap), image-level CV only to *demonstrate* leakage. Scaling, PDFS, feature selection,
 # tuning and weights are always fitted on the training patients only.
 #
-# **How to run:**
-# 1. In Google Drive, create the folder **My Drive/figshare_brain_tumor** and upload the zip
-#    from https://figshare.com/articles/dataset/brain_tumor_dataset/1512427 (*Download all*) into it.
-# 2. *Runtime → Run all*, and allow Drive access when asked. The zips are unpacked automatically.
+# **How to run:** run all cells (*Run All*). No input is needed: the dataset is bundled in the repository
+# folder `dataset/` and is used directly. If this notebook is opened on its own (without the repository),
+# the dataset is fetched automatically from the project repository or from Figshare.
 #
-# **On Kaggle instead:** *+ Add Input* → search "figshare brain tumor dataset" → add it; in the
-# right panel set *Accelerator* to GPU T4 (or P100) and turn *Internet* on (for the pretrained
-# ResNet-18 weights). Then *Run all*. The notebook detects Kaggle automatically; results are in
-# /kaggle/working/results (Output tab).
-#
-# Set `QUICK = True` for a fast smoke test.
-# Use a GPU runtime (*Runtime → Change runtime type → T4 GPU*) for the ResNet-18 comparison.
+# The full study takes several hours on a laptop CPU. Set `QUICK = True` for a smoke test of a few minutes.
+# ResNet-18 (E8) runs only if PyTorch is installed; a GPU runtime makes it fast.
 
 # %% [markdown]
 # ## 0. Settings
@@ -45,11 +40,10 @@ QUICK = False            # True = small subsample, 1 repeat, tiny grids (smoke t
 RUN_CNN = True           # ResNet-18 comparison (comparison only; needs a GPU to be quick)
 RUN_LOPO = True          # full leave-one-patient-out (E7)
 
-# Where the data lives.
-#   USE_DRIVE = True  -> put the Figshare zip in Google Drive: My Drive/figshare_brain_tumor/
-#                        (survives disconnects; results are saved to My Drive/figshare_results/)
-#   USE_DRIVE = False -> use Colab's temporary disk: /content/figshare_brain_tumor/
-USE_DRIVE = True
+# Where the data lives (only matters when the bundled dataset/ folder is not next to this file).
+#   USE_DRIVE = False -> Colab's temporary disk, filled automatically (no input needed)
+#   USE_DRIVE = True  -> Google Drive: My Drive/figshare_brain_tumor/ (asks for Drive access)
+USE_DRIVE = False
 
 import os, sys
 for _s in (sys.stdout, sys.stderr):                       # Windows consoles/pipes: print ±, Δ, α safely
@@ -94,6 +88,7 @@ elif IN_COLAB:
     DATA_DIR, OUT_DIR = "/content/figshare_brain_tumor", "/content/results"
 else:                                                        # local run without dataset/: downloads into it
     DATA_DIR, OUT_DIR = BUNDLED_DATA, os.path.join(_HERE, "results")
+REPO_URL = "https://github.com/Anish-8280/Patient-brain-tumour-classification.git"
 print("Data folder:   ", DATA_DIR)
 print("Results folder:", OUT_DIR)
 SEED = 42
@@ -238,6 +233,20 @@ def download_dataset():
     if _n_slices() > 0:
         n = _n_slices()
         print(f"Dataset present: {n} slices" + ("" if n == 3064 else "  (WARNING: the full set has 3,064)"))
+        return
+
+    # Route 0: the project repository, which bundles the same dataset (no login, no prompt)
+    try:
+        import shutil, tempfile
+        print("Route 0: project repository on GitHub")
+        tmp = tempfile.mkdtemp()
+        subprocess.run(["git", "clone", "--depth", "1", REPO_URL, tmp], check=True)
+        shutil.copytree(os.path.join(tmp, "dataset"), DATA_DIR, dirs_exist_ok=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as e:
+        print("  repository clone failed:", type(e).__name__, e)
+    if _n_slices() > 0:
+        print(f"Slices found: {_n_slices()}")
         return
 
     # Route 1: Figshare API -> download each file separately (avoids the blocked bulk zip)
@@ -998,6 +1007,192 @@ with open(f"{OUT_DIR}/settings.json", "w", encoding="utf-8") as fh:
     json.dump({k: v for k, v in globals().items() if k.isupper() and isinstance(v, (int, float, str, bool, list))
                and all(isinstance(i, (int, float, str)) for i in (v if isinstance(v, list) else []))}, fh, indent=2)
 print("All tables and figures saved to", OUT_DIR)
+
+# %% [markdown]
+# ## E10 — Feedback: best feature/classifier combination and least computational cost
+# Every feature set is paired with every classifier and evaluated on the **same** 15 patient-grouped
+# folds as E1–E9, so all combinations are compared on identical test patients.
+#
+# * **Feature sets** (cheapest to most expensive): each family alone, the four texture families without
+#   HOG, all 1,884 features, and all features with Fisher top-400 selection (the baseline).
+# * **Classifiers:** RBF-SVM (C tuned by patient-grouped inner CV), LDA (shrinkage), k-NN, Gaussian naive
+#   Bayes and random forest. Combinations already run in E1, E2 and E9 are reused, not recomputed.
+# * **Statistical test:** Friedman test over all combinations, then every combination against the best
+#   one with the corrected resampled t-test (Nadeau & Bengio), Holm-corrected for the number of
+#   comparisons (both raw and Holm-adjusted p are reported). For choosing a model, a combination counts as
+#   *not significantly worse than the best* only if its **unadjusted** p ≥ 0.05: this is the stricter rule,
+#   so a clearly weaker model cannot be selected just because many comparisons were made.
+# * **Computational cost:** feature-extraction time per slice, training time and prediction time per
+#   slice, measured single-threaded on the 5 folds of the first repeat with the hyper-parameters chosen
+#   in the main runs. The **selected model** is the cheapest combination among those not significantly
+#   worse than the best: lowest cost to classify a new slice (feature extraction + prediction); costs within
+#   10% of that minimum are treated as equal, and among them the highest macro-F1 is chosen.
+
+# %%
+print("[E10] Feature-set x classifier combinations, statistical test and computational cost")
+from threadpoolctl import threadpool_limits
+
+TEXTURE = ["First-order", "GLCM", "LBP", "Gabor"]
+Xs["Texture (no HOG)"] = np.hstack([fam_X[f] for f in TEXTURE])
+FEATURE_SETS = {                                    # name -> (matrix key in Xs, families used, top-k selection)
+    **{f: (f, [f], None) for f in ["First-order", "Gabor", "GLCM", "LBP", "HOG"]},
+    "Texture (no HOG)": ("Texture (no HOG)", TEXTURE, None),
+    "All features": ("all", list(FAMILIES), None),
+    "All, Fisher top-400": ("all", list(FAMILIES), 400),
+}
+CLASSIFIERS = {
+    "RBF-SVM": None,                                # PatientAwareSVM, C tuned (same code as E1/E2)
+    "LDA": lambda: LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto"),
+    "k-NN": lambda: KNeighborsClassifier(7, weights="distance"),
+    "Naive Bayes": lambda: GaussianNB(),
+    "Random forest": lambda: RandomForestClassifier(300, class_weight="balanced", n_jobs=1, random_state=SEED),
+}
+REUSE = {("All, Fisher top-400", "RBF-SVM"): "E1_patient", ("All features", "RBF-SVM"): "E2_all",
+         **{(f, "RBF-SVM"): f"E2_{f}" for f in FAMILIES},
+         ("All, Fisher top-400", "LDA"): "E9_LDA", ("All, Fisher top-400", "k-NN"): "E9_kNN",
+         ("All, Fisher top-400", "Naive Bayes"): "E9_Gaussian", ("All, Fisher top-400", "Random forest"): "E9_Random"}
+
+def e10_pipe(clf_name, k):
+    steps = [("var", VarianceThreshold()), ("sc", StandardScaler())]
+    if k is not None:
+        steps.append(("sel", SelectKBest(f_classif, k=k)))
+    return Pipeline(steps + [("clf", CLASSIFIERS[clf_name]())])
+
+R10 = {}
+for fs, (xkey, fams, k) in FEATURE_SETS.items():
+    for cn in CLASSIFIERS:
+        if (fs, cn) in REUSE and REUSE[(fs, cn)] in R:
+            R10[(fs, cn)] = R[REUSE[(fs, cn)]]
+        elif cn == "RBF-SVM":
+            R10[(fs, cn)] = run(f"{fs} + {cn}", dict(X=xkey, alphas=[1], ks=[k], weights="class"),
+                                grouped_splits, "E10 combos")
+        else:
+            R10[(fs, cn)] = run_pipe(f"{fs} + {cn}", lambda cn=cn, k=k: e10_pipe(cn, k), Xs[xkey],
+                                     grouped_splits, "E10 combos")
+
+# ---- statistical comparison -------------------------------------------------------------------
+S10 = {c: summarize(r) for c, r in R10.items()}
+combos = sorted(S10, key=lambda c: -S10[c]["f1"])
+best = combos[0]
+F = np.array([S10[c]["f1_runs"] for c in combos])               # combinations x runs
+fried = stats.friedmanchisquare(*F) if F.shape[1] > 2 else None
+pvals = {c: corrected_ttest(S10[best]["f1_runs"], S10[c]["f1_runs"])[1] for c in combos[1:]}
+order = sorted(pvals, key=lambda c: (np.nan_to_num(pvals[c], nan=1.0)))   # Holm step-down correction
+holm, running = {}, 0.0
+for i, c in enumerate(order):
+    running = max(running, min(1.0, (len(order) - i) * np.nan_to_num(pvals[c], nan=1.0)))
+    holm[c] = running
+tied = [best] + [c for c in combos[1:] if np.nan_to_num(pvals[c], nan=1.0) >= 0.05]
+
+# ---- computational cost ------------------------------------------------------------------------
+def _time_extraction(n=min(200, len(images))):
+    out = {}
+    with threadpool_limits(1):
+        for name, fn in FAMILIES.items():
+            t = time.perf_counter()
+            for im in images[:n]:
+                fn(im)
+            out[name] = (time.perf_counter() - t) / n * 1000            # ms per slice
+    return out
+
+def _time_combo(fs, cn):
+    xkey, fams, k = FEATURE_SETS[fs]
+    Xm, fit_s, pred_ms = Xs[xkey], [], []
+    for f, (tr, te) in zip(R10[(fs, cn)]["folds"][:N_FOLDS], grouped_splits[:N_FOLDS]):
+        with threadpool_limits(1):
+            if cn == "RBF-SVM":
+                m = PatientAwareSVM(alpha=1, k=k, C=f.get("C", 1.0), weights="class")
+                t = time.perf_counter(); m.fit(Xm[tr], y[tr], groups[tr]); fit_s.append(time.perf_counter() - t)
+            else:
+                m = e10_pipe(cn, k)
+                t = time.perf_counter(); m.fit(Xm[tr], y[tr]); fit_s.append(time.perf_counter() - t)
+            t = time.perf_counter(); m.predict(Xm[te]); pred_ms.append((time.perf_counter() - t) / len(te) * 1000)
+    return float(np.median(fit_s)), float(np.median(pred_ms))
+
+_ck10 = _ckey("e10_cost", tuple(FEATURE_SETS), tuple(CLASSIFIERS), len(y), SEED)
+COST = cache_get(_ck10)
+if COST is None:
+    ext = _time_extraction()
+    COST = {"extract": ext, "combo": {c: _time_combo(*c) for c in R10}}
+    cache_put(_ck10, COST)
+
+rows = []
+for c in combos:
+    fs, cn = c
+    ext_ms = sum(COST["extract"][f] for f in FEATURE_SETS[fs][1])
+    fit_s, pred_ms = COST["combo"][c]
+    s = S10[c]
+    rows.append({"Feature set": fs, "Classifier": cn,
+                 "Features": Xs[FEATURE_SETS[fs][0]].shape[1] if FEATURE_SETS[fs][2] is None else FEATURE_SETS[fs][2],
+                 "Macro-F1 (%)": f"{s['f1']:.2f} ± {s['f1_sd']:.2f}", "Accuracy (%)": f"{s['acc']:.2f} ± {s['acc_sd']:.2f}",
+                 "Δ vs best (pp)": f"{s['f1'] - S10[best]['f1']:+.2f}",
+                 "p (corrected t)": "-" if c == best else f"{pvals[c]:.4f}",
+                 "p Holm": "-" if c == best else f"{holm[c]:.4f}",
+                 "Not worse than best": "best" if c == best else ("yes" if c in tied else "no"),
+                 "Extract (ms/slice)": round(ext_ms, 2), "Train (s)": round(fit_s, 3),
+                 "Predict (ms/slice)": round(pred_ms, 4), "Cost to classify (ms/slice)": round(ext_ms + pred_ms, 2)})
+e10 = pd.DataFrame(rows)
+save(e10, "E10_feature_model_combinations")
+
+cost_key = lambda c: (sum(COST["extract"][f] for f in FEATURE_SETS[c[0]][1]) + COST["combo"][c][1], COST["combo"][c][0])
+_min_cost = min(cost_key(c)[0] for c in tied)
+chosen10 = max([c for c in tied if cost_key(c)[0] <= 1.10 * _min_cost], key=lambda c: S10[c]["f1"])
+cheapest_all = min(combos, key=cost_key)
+print(f"\nFriedman test over {len(combos)} combinations x {F.shape[1]} runs: "
+      + (f"chi2 = {fried.statistic:.1f}, p = {fried.pvalue:.2e}" if fried else "not enough runs"))
+print(f"Best combination: {best[0]} + {best[1]} ({S10[best]['f1']:.2f}% macro-F1)")
+print(f"{len(tied)} combinations are not significantly worse than the best (corrected t-test, p >= 0.05)")
+print(f"SELECTED (least computational cost among them): {chosen10[0]} + {chosen10[1]} "
+      f"({S10[chosen10]['f1']:.2f}% macro-F1, {cost_key(chosen10)[0]:.2f} ms to classify a slice, "
+      f"{cost_key(chosen10)[1]:.2f} s to train)")
+
+sel_rows = []
+for lab, c in [("Best", best), ("Selected (least cost, not worse than best)", chosen10),
+               ("Cheapest overall", cheapest_all), ("Report baseline", ("All, Fisher top-400", "RBF-SVM"))]:
+    s = S10[c]; sp = summarize(R10[c], "patient", "margin")
+    sel_rows.append({"Role": lab, "Combination": f"{c[0]} + {c[1]}", "Slice macro-F1 (%)": f"{s['f1']:.2f} ± {s['f1_sd']:.2f}",
+                     "Patient macro-F1, margin fusion (%)": f"{sp['f1']:.2f} ± {sp['f1_sd']:.2f}",
+                     "Cost to classify (ms/slice)": round(cost_key(c)[0], 2), "Train (s)": round(cost_key(c)[1], 3)})
+sel_df = pd.DataFrame(sel_rows)
+fried_df = pd.DataFrame([{"Test": "Friedman (all combinations)", "Statistic": f"{fried.statistic:.2f}" if fried else "-",
+                          "p": f"{fried.pvalue:.2e}" if fried else "-", "Combinations": len(combos), "Runs": F.shape[1]}])
+save(sel_df, "E10_selected_model"); save(fried_df, "E10_friedman_test")
+save(per_class([{**R10[chosen10], "name": f"{chosen10[0]} + {chosen10[1]}"}]), "E10_selected_model_per_class")
+
+# ---- figures -----------------------------------------------------------------------------------
+fsn, cln = list(FEATURE_SETS), list(CLASSIFIERS)
+H = np.array([[S10[(f, c)]["f1"] for c in cln] for f in fsn])
+fig, ax = plt.subplots(figsize=(5.4, 4.6)); im = ax.imshow(H, cmap="viridis", aspect="auto")
+for i in range(len(fsn)):
+    for j in range(len(cln)):
+        mark = "*" if (fsn[i], cln[j]) == best else ("†" if (fsn[i], cln[j]) == chosen10 else "")
+        ax.text(j, i, f"{H[i, j]:.1f}{mark}", ha="center", va="center", fontsize=7,
+                color="black" if H[i, j] > H.mean() else "white")
+ax.set_xticks(range(len(cln)), cln, rotation=20); ax.set_yticks(range(len(fsn)), fsn)
+ax.set_title("Macro-F1 (%) by feature set and classifier\n(* best, † selected: least cost, not worse than best)", fontsize=8)
+plt.colorbar(im, ax=ax, fraction=0.046, pad=0.03, label="Macro-F1 (%)"); plt.tight_layout()
+plt.savefig(f"{OUT_DIR}/figures/E10_combinations_heatmap.png"); plt.show()
+
+fig, ax = plt.subplots(figsize=(6.4, 4.4))
+for c in combos:
+    col = "#c44e52" if c == chosen10 else ("#55a868" if c in tied else "#8c8c8c")
+    ax.scatter(cost_key(c)[0], S10[c]["f1"], s=28 if c in (best, chosen10) else 14, color=col, zorder=3)
+for c, lab, dy in [(best, "best", 14), (chosen10, "selected", -22)]:
+    ax.annotate(f"{lab}: {c[0]} + {c[1]}", (cost_key(c)[0], S10[c]["f1"]), fontsize=7, ha="right",
+                xytext=(-4, dy), textcoords="offset points", arrowprops=dict(arrowstyle="-", lw=0.6, color="0.4"))
+ax.set_xscale("log"); ax.set_xticks([1, 2, 5, 10, 20]); ax.set_xticklabels(["1", "2", "5", "10", "20"])
+ax.set_xlabel("Cost to classify one new slice: feature extraction + prediction (ms, log scale)")
+ax.set_ylabel("Macro-F1 (%), patient-grouped CV")
+from matplotlib.lines import Line2D
+ax.legend(handles=[Line2D([], [], marker="o", ls="", color=c_, label=l_) for c_, l_ in
+                   [("#c44e52", "selected (least cost)"), ("#55a868", "not significantly worse than best"),
+                    ("#8c8c8c", "significantly worse than best")]], fontsize=7, loc="lower right")
+ax.set_ylim(top=max(S10[c]["f1"] for c in combos) + 4)
+ax.set_title(f"Macro-F1 vs computational cost of all {len(combos)} combinations", fontsize=8)
+plt.tight_layout(); plt.savefig(f"{OUT_DIR}/figures/E10_cost_vs_f1.png"); plt.show()
+plot_cm(S10[chosen10]["cm"], f"Selected: {chosen10[0]} + {chosen10[1]}\n(patient-grouped CV, summed over {S10[chosen10]['runs']} runs)",
+        f"{OUT_DIR}/figures/cm_E10_selected_model.png")
+print("E10 tables and figures saved to", OUT_DIR)
 
 # %% [markdown]
 # ## 10. Package everything

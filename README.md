@@ -42,6 +42,27 @@ These are the numbers in the report. The complete outputs of that run (every tab
   result is confirmed by leave-one-patient-out (LOPO) evaluation and analysed in the report.
 - Meningioma is the hardest class: the main error is glioma predicted as meningioma (18.0% of glioma slices).
 
+### Feedback study (E10): best combination and least computational cost
+
+Every feature set was paired with every classifier (8 × 5 = 40 combinations) on the same 15 patient-grouped folds.
+Full table: [`reported_results/E10_feature_model_combinations.md`](reported_results/E10_feature_model_combinations.md).
+
+| Role | Feature set + classifier | Features | Slice macro-F1 | Patient macro-F1 | Cost to classify a slice | Training |
+|---|---|---|---|---|---|---|
+| Best | Texture without HOG + RBF-SVM | 120 | **81.26 ± 4.67** | 85.96 ± 6.24 | 14.3 ms | 0.15 s |
+| **Selected (least cost)** | **LBP + RBF-SVM** | **54** | **80.25 ± 5.19** | **85.87 ± 5.57** | **9.4 ms** | **0.10 s** |
+| Report baseline | All features, Fisher top-400 + RBF-SVM | 400 of 1,884 | 80.82 ± 4.26 | 85.70 ± 5.56 | 16.8 ms | 0.51 s |
+
+- The combinations differ significantly overall (Friedman test, χ² = 543.3, p = 4.3 × 10⁻⁹⁰).
+- **Best combination:** texture features without HOG with the RBF-SVM (81.26%). It is not significantly better than
+  the report baseline (corrected resampled t-test, p = 0.71).
+- **Least computational cost:** LBP with the RBF-SVM is the cheapest combination that is not significantly worse than
+  the best (p = 0.42). It extracts 54 features instead of 1,884, classifies a new slice in 9.4 ms instead of
+  16.8 ms and trains 5× faster than the baseline, with the same patient-level macro-F1 (85.9% vs 85.7%).
+- The RBF-SVM is the best classifier for every one of the 8 feature sets; LDA comes close on the strong feature sets
+  (LBP, texture, all features), and naive Bayes is the weakest throughout.
+- Cost is measured single-threaded on an Intel Core i5-13450HX (feature extraction + prediction per slice).
+
 ---
 
 ## Method
@@ -82,6 +103,7 @@ PDFS(α) = B / (S + α·P), where B is the between-class variance.
 | E7 | Leave-one-patient-out (233 folds) with patient bootstrap |
 | E8 | ResNet-18 (deep learning, comparison only) |
 | E9 | k-NN, naive Bayes, LDA, random forest on the same features |
+| E10 | Feedback study: every feature set × classifier (8 × 5), statistical tests, computational cost; best and least-cost model |
 
 **Evaluation**
 - Patient-grouped **stratified** 5-fold CV, repeated 3 times; LOPO for the final comparison.
@@ -122,18 +144,23 @@ git clone https://github.com/Anish-8280/Patient-brain-tumour-classification.git
 cd Patient-brain-tumour-classification
 ```
 
-**Option 1 — run the code** (two steps, from the repository folder):
+Install the packages (pinned versions, once):
+```bash
+pip install -r requirements.txt
+```
 
-1. Install the packages (pinned versions, once):
-   ```bash
-   pip install -r requirements.txt
-   ```
-2. Run the whole study:
-   ```bash
-   python main.py
-   ```
+**Option 1 — notebook (standalone):** open
+[`Brain_Tumour_Classification.ipynb`](Brain_Tumour_Classification.ipynb) in Jupyter, VS Code or Colab and choose
+*Run All*. It needs no input: it uses the bundled dataset, prints every table and shows every figure inline. The
+notebook in the repository is saved **with the outputs of a complete run**, so all results can be read without
+running it. (Opened on its own, without the repository, it fetches the dataset automatically.)
 
-`main.py` runs everything with no intervention: it prints every table while it runs and writes all tables and
+**Option 2 — script:** the same code as a Python script:
+```bash
+python main.py
+```
+
+The notebook and `main.py` run everything with no intervention: it prints every table while it runs and writes all tables and
 figures to `results/` (see *Outputs*). When it finishes, print the main results of your run with:
 ```bash
 python show_results.py results
@@ -142,7 +169,7 @@ python show_results.py results
 On Windows, if `python` is not 3.10–3.13, use `py -3.11` instead of `python` (for example
 `py -3.11 -m pip install -r requirements.txt` and `py -3.11 main.py`).
 
-**Option 2 — see the results without running anything:** print the main results of the reported run in the
+**Option 3 — see the results without running anything:** print the main results of the reported run in the
 terminal (takes a second, needs no packages):
 ```bash
 python show_results.py
@@ -165,13 +192,15 @@ Choose a GPU runtime for the ResNet-18 comparison (E8).
 | `RUN_LOPO = False` | Skip leave-one-patient-out (saves about 45 min) |
 | `RUN_CNN = False` | Skip the ResNet-18 comparison (it is skipped automatically if PyTorch is not installed) |
 
-**Runtime:** about 5 h on an 8–12-core laptop for the full study (less on Kaggle/Colab). If a run stops, run it
+**Runtime:** about 1 h for the full study on a 16-thread laptop CPU (Intel Core i5-13450HX), up to about 5 h on
+slower machines. If a run stops, run it
 again: finished experiments are cached in `results/cache/`, so it resumes where it stopped.
 
 **Reproducibility:** `requirements.txt` pins the package versions. Keep `scikit-learn` below 1.8: version 1.8 changed
 how `StratifiedGroupKFold(shuffle=True)` assigns patients to folds, so newer versions use different folds and give
 slightly different numbers. With the pinned versions, the extracted features and all 15 patient-grouped folds are
-identical to the reported run, and E1 reproduces 88.31 ± 1.77 and 80.82 ± 4.26 exactly. ResNet-18 (E8) runs on a
+identical to the reported run: a fresh full run (5 Dec 2026) reproduced every E1–E7 and E9 table of the report
+exactly. ResNet-18 (E8) runs on a
 GPU and is not bit-for-bit reproducible.
 
 ---
@@ -184,7 +213,7 @@ GPU and is not bit-for-bit reproducible.
 | File | Contents |
 |---|---|
 | `summary_patient_grouped_cv.csv/.md` | All methods: accuracy, macro-F1, balanced accuracy |
-| `E1_…` – `E9_…` | One table per experiment |
+| `E1_…` – `E10_…` | One table per experiment |
 | `per_class_key_methods.csv/.md` | Per-class precision, recall, F1 |
 | `E7_lopo*.csv/.md` | LOPO results and bootstrap test |
 | `significance_tests.csv/.md` | Paired tests |
@@ -196,7 +225,9 @@ GPU and is not bit-for-bit reproducible.
 ## Repository structure
 
 ```
-├── main.py             # complete pipeline, runs with no intervention: data → features → E1–E9 → results
+├── Brain_Tumour_Classification.ipynb  # the study as a notebook, saved with the outputs of a full run
+├── main.py             # the same code as a script: data → features → E1–E10 → results
+├── tools/py_to_notebook.py  # rebuilds the notebook from main.py, so both always hold the same code
 ├── show_results.py     # prints the main results in the terminal without running the study
 ├── requirements.txt    # pinned package versions (reproduce the reported numbers)
 ├── reported_results/   # all tables and figures of the reported run (no need to run the code)
