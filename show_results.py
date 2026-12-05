@@ -26,6 +26,8 @@ MAIN = [
     ("E7  Patient bootstrap test (proposed - baseline)", "E7_lopo_bootstrap_test.md"),
     ("Per-class precision / recall / F1", "per_class_key_methods.md"),
     ("Paired significance tests on macro-F1", "significance_tests.md"),
+    ("E10 Best and least-cost feature/classifier combination", "E10_selected_model.md"),
+    ("E10 Friedman test over all combinations", "E10_friedman_test.md"),
 ]
 EXTRA = [
     ("E2  Feature families", "E2_feature_families.md"),
@@ -37,6 +39,8 @@ EXTRA = [
     ("E7  LOPO per class", "E7_lopo_per_class.md"),
     ("E8  ResNet-18 (comparison only)", "E8_cnn.md"),
     ("E9  Other classifiers", "E9_classifiers.md"),
+    ("E10 All feature-set x classifier combinations (cost and tests)", "E10_feature_model_combinations.md"),
+    ("E10 Selected model per class", "E10_selected_model_per_class.md"),
 ]
 
 
